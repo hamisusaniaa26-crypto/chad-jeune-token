@@ -1,15 +1,19 @@
 
 const express = require("express");
+const cors = require("cors");
 const { RtcTokenBuilder, RtcRole } = require("agora-token");
 
 const app = express();
+
+app.use(cors());
 app.use(express.json());
 
 const PORT = process.env.PORT || 3000;
+
 const APP_ID = process.env.AGORA_APP_ID;
 const APP_CERTIFICATE = process.env.AGORA_APP_CERTIFICATE;
 
-// Basic health check
+// Home route
 app.get("/", (req, res) => {
   res.json({
     app: "CHAD JEUNE CONNECT",
@@ -18,61 +22,80 @@ app.get("/", (req, res) => {
   });
 });
 
+// Health check
+app.get("/health", (req, res) => {
+  res.json({ status: "healthy" });
+});
+
 // Generate Agora RTC Token
-app.post("/rtc-token", (req, res) => {
+app.get("/rtc/:channelName/:uid", (req, res) => {
   try {
     if (!APP_ID || !APP_CERTIFICATE) {
       return res.status(500).json({
-        error: "Agora server configuration missing"
+        error: "Agora credentials are not configured"
       });
     }
 
-    const { channelName, uid } = req.body;
+    const { channelName, uid } = req.params;
 
     if (
-      typeof channelName !== "string" ||
-      !/^[a-zA-Z0-9_-]{1,64}$/.test(channelName) ||
-      !Number.isInteger(Number(uid)) ||
-      Number(uid) < 1 ||
-      Number(uid) > 2147483647
+      !/^[a-zA-Z0-9!#$%&()+\-:;<>@[\]^_{}|~,]+$/.test(channelName) ||
+      Buffer.byteLength(channelName, "utf8") > 63
     ) {
       return res.status(400).json({
-        error: "Invalid channelName or uid"
+        error: "Invalid channel name"
       });
     }
 
-    const numericUid = Number(uid);
+    if (!/^[1-9][0-9]*$/.test(uid)) {
+      return res.status(400).json({
+        error: "UID must be a positive integer"
+      });
+    }
+
+    const userId = Number(uid);
+
+    if (!Number.isSafeInteger(userId) || userId > 2147483647) {
+      return res.status(400).json({
+        error: "UID is outside the supported range"
+      });
+    }
+
     const role = RtcRole.PUBLISHER;
 
-    // Token expires after 1 hour
-    const expireTime = Math.floor(Date.now() / 1000) + 3600;
+    // Token expires after one hour
+    const expiration = 3600;
+    const privilegeExpiration = 3600;
 
     const token = RtcTokenBuilder.buildTokenWithUid(
       APP_ID,
       APP_CERTIFICATE,
       channelName,
-      numericUid,
+      userId,
       role,
-      expireTime,
-      expireTime
+      expiration,
+      privilegeExpiration
     );
 
-    res.json({
+    return res.json({
       appId: APP_ID,
       channelName,
-      uid: numericUid,
+      uid: userId,
       token,
-      expiresAt: expireTime
+      expiresIn: expiration
     });
 
   } catch (error) {
-    console.error("Token generation failed");
-    res.status(500).json({
+    console.error("Token generation failed:", error.message);
+
+    return res.status(500).json({
       error: "Unable to generate Agora token"
     });
   }
 });
 
+// Start server
 app.listen(PORT, "0.0.0.0", () => {
-  console.log("CHAD JEUNE CONNECT Token Server started");
+  console.log(`CHAD JEUNE CONNECT running on port ${PORT}`);
 });
+      
