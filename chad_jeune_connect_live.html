@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#101827">
+  <title>CHAD JEUNE CONNECT — LIVE</title>
+  <script src="https://download.agora.io/sdk/release/AgoraRTC_N-4.23.2.js"></script>
+  <style>
+    :root { color-scheme: dark; --bg:#0b1220; --panel:#131e30; --line:#26364d; --accent:#20c997; --muted:#9fb0c6; }
+    * { box-sizing:border-box }
+    body { margin:0; min-height:100vh; padding:24px 14px; background:radial-gradient(circle at top,#1b3150 0,#0b1220 48%); color:#f4f7fb; font:16px system-ui,-apple-system,Segoe UI,sans-serif; }
+    main { width:min(980px,100%); margin:auto; }
+    header { text-align:center; margin:10px 0 24px; }
+    .logo { display:inline-grid; place-items:center; width:54px;height:54px;border-radius:16px;background:var(--accent);color:#06251d;font-weight:900;font-size:22px; }
+    h1 { margin:12px 0 5px; font-size:clamp(23px,5vw,34px); letter-spacing:.4px; }
+    header p,.muted { color:var(--muted); }
+    .panel { background:rgba(19,30,48,.96); border:1px solid var(--line); border-radius:18px; padding:18px; margin:14px 0; box-shadow:0 14px 40px #0003; }
+    label { display:block; font-size:13px; color:var(--muted); margin:0 0 7px; }
+    input { width:100%; background:#0b1423; color:white; border:1px solid var(--line); border-radius:10px; padding:13px; font:inherit; outline:none; }
+    input:focus { border-color:var(--accent); }
+    .fields { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+    .actions { display:flex; flex-wrap:wrap; gap:10px; margin-top:14px; }
+    button { border:0; border-radius:11px; padding:12px 17px; font:700 14px system-ui; cursor:pointer; background:#26364d;color:#f4f7fb; }
+    button.primary { background:var(--accent);color:#06251d; }
+    button:disabled { opacity:.45; cursor:not-allowed; }
+    #status { padding:12px 14px; border-radius:10px; background:#0b1423; color:#c5d3e5; border:1px solid var(--line); margin-top:14px; overflow-wrap:anywhere; }
+    .live-dot { display:inline-block;width:9px;height:9px;border-radius:50%;background:#64748b;margin-right:8px; }
+    .live-dot.on { background:#ff4757; box-shadow:0 0 0 4px #ff475722; }
+    .videos { display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px; }
+    .video-card { background:#070d17;border:1px solid var(--line);border-radius:14px;overflow:hidden;min-height:190px; }
+    .video-title { padding:8px 11px;font-size:13px;color:var(--muted); }
+    .video-box { width:100%;height:260px; }
+    .video-box video { object-fit:cover !important; }
+    .note { font-size:13px;line-height:1.55;color:var(--muted); }
+    @media(max-width:600px){ .fields{grid-template-columns:1fr} .video-box{height:220px} }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="logo">CJ</div>
+    <h1>CHAD JEUNE CONNECT</h1>
+    <p>Agora LIVE • Audio & Video Room</p>
+  </header>
+
+  <section class="panel">
+    <div class="fields">
+      <div>
+        <label for="appId">Agora App ID</label>
+        <input id="appId" autocomplete="off" spellcheck="false" placeholder="Paste your Agora App ID">
+      </div>
+      <div>
+        <label for="channel">LIVE channel name</label>
+        <input id="channel" maxlength="63" value="chad-live-room" autocomplete="off">
+      </div>
+    </div>
+    <div class="actions">
+      <button id="startBtn" class="primary">START LIVE</button>
+      <button id="muteBtn" disabled>Mute microphone</button>
+      <button id="cameraBtn" disabled>Turn camera off</button>
+      <button id="leaveBtn" disabled>END LIVE</button>
+    </div>
+    <div id="status" role="status"><span class="live-dot" id="liveDot"></span><span id="statusText">Not connected. Enter your Agora App ID, then press START LIVE.</span></div>
+  </section>
+
+  <section class="panel">
+    <h2 style="margin:0 0 14px;font-size:18px">LIVE room</h2>
+    <div class="videos" id="videos">
+      <div class="video-card" id="localCard">
+        <div class="video-title">You (local)</div>
+        <div class="video-box" id="localVideo"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel note">
+    <strong>Before going live:</strong> Allow camera and microphone access when your browser asks.
+    Open this page through HTTPS or localhost (not an ordinary file preview). Other participants
+    must use the same channel name and a valid Agora App ID. Your Render token server must be
+    online at <code>https://chad-jeune-token.onrender.com</code>.
+    <br><br>
+    This is a basic RTC room: everyone who joins can publish audio/video. Do not use the public
+    token endpoint for a public production launch until you add user authentication and abuse
+    protection.
+  </section>
+</main>
+
+<script>
+(() => {
+  "use strict";
+
+  const TOKEN_SERVER = "https://chad-jeune-token.onrender.com";
+  const $ = (id) => document.getElementById(id);
+  const startBtn = $("startBtn"), leaveBtn = $("leaveBtn");
+  const muteBtn = $("muteBtn"), cameraBtn = $("cameraBtn");
+  const statusText = $("statusText"), liveDot = $("liveDot");
+  const videos = $("videos");
+
+  let client = null;
+  let localTracks = [];
+  let micMuted = false;
+  let cameraOff = false;
+  let joining = false;
+
+  function status(message, live = false) {
+    statusText.textContent = message;
+    liveDot.classList.toggle("on", live);
+  }
+
+  function safeChannelName(name) {
+    return /^[a-zA-Z0-9!#$%&()+\-:;<>@[\]^_{}|~,]+$/.test(name) &&
+      new TextEncoder().encode(name).length <= 63;
+  }
+
+  function makeVideoCard(id, title) {
+    let card = document.getElementById(id + "Card");
+    if (!card) {
+      card = document.createElement("div");
+      card.className = "video-card";
+      card.id = id + "Card";
+      const heading = document.createElement("div");
+      heading.className = "video-title";
+      heading.textContent = title;
+      const box = document.createElement("div");
+      box.className = "video-box";
+      box.id = id + "Box";
+      card.append(heading, box);
+      videos.appendChild(card);
+    }
+    return card;
+  }
+
+  async function startLive() {
+    if (joining || client) return;
+    if (!window.AgoraRTC) {
+      status("Agora SDK did not load. Check your internet connection and reload.");
+      return;
+    }
+
+    const appId = $("appId").value.trim();
+    const channel = $("channel").value.trim();
+
+    if (!/^[a-fA-F0-9]{32}$/.test(appId)) {
+      status("Enter the 32-character Agora App ID from your Agora project.");
+      $("appId").focus();
+      return;
+    }
+    if (!safeChannelName(channel)) {
+      status("Channel name is invalid. Use letters, numbers, or allowed punctuation (max 63 bytes).");
+      $("channel").focus();
+      return;
+    }
+
+    joining = true;
+    startBtn.disabled = true;
+    status("Requesting a secure RTC token…");
+
+    try {
+      const uid = Math.floor(Math.random() * 2000000000) + 1;
+      const tokenUrl = `${TOKEN_SERVER}/rtc/${encodeURIComponent(channel)}/${uid}`;
+      const response = await fetch(tokenUrl, { method: "GET", cache: "no-store" });
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) throw new Error(data.error || `Token server returned HTTP ${response.status}`);
+      if (!data.token || data.appId !== appId) {
+        throw new Error("Token response App ID does not match the App ID entered here.");
+      }
+
+      status("Connecting to Agora…");
+      client = AgoraRTC.createClient({ mode: "rtc", codec: "vp8" });
+
+      client.on("user-published", async (user, mediaType) => {
+        try {
+          await client.subscribe(user, mediaType);
+          const cardId = `remote-${user.uid}`;
+          if (mediaType === "video" && user.videoTrack) {
+            makeVideoCard(cardId, `Participant ${user.uid}`);
+            user.videoTrack.play(`${cardId}Box`);
+          }
+          if (mediaType === "audio" && user.audioTrack) user.audioTrack.play();
+        } catch (e) {
+          console.error("Could not subscribe to participant:", e);
+        }
+      });
+
+      client.on("user-unpublished", (user, mediaType) => {
+        if (mediaType === "video") {
+          const card = document.getElementById(`remote-${user.uid}Card`);
+          if (card) card.remove();
+        }
+      });
+
+      client.on("user-left", (user) => {
+        const card = document.getElementById(`remote-${user.uid}Card`);
+        if (card) card.remove();
+      });
+
+      await client.join(appId, channel, data.token, uid);
+
+      status("Joined the room. Requesting camera and microphone…");
+      localTracks = await AgoraRTC.createMicrophoneAndCameraTracks();
+
+      makeVideoCard("local", "You (local)");
+      localTracks[1].play("localBox");
+      await client.publish(localTracks);
+
+      muteBtn.disabled = false;
+      cameraBtn.disabled = false;
+      leaveBtn.disabled = false;
+      $("channel").disabled = true;
+      $("appId").disabled = true;
+      status(`LIVE connected • Channel: ${channel} • Your UID: ${uid}`, true);
+    } catch (error) {
+      console.error("LIVE connection error:", error);
+      status(`Could not start LIVE: ${error.message || error}`);
+      await stopLive(false);
+    } finally {
+      joining = false;
+      startBtn.disabled = !!client;
+    }
+  }
+
+  async function stopLive(showStatus = true) {
+    startBtn.disabled = true;
+    try {
+      for (const track of localTracks) {
+        try { track.stop(); track.close(); } catch (_) {}
+      }
+      localTracks = [];
+
+      if (client) {
+        try { await client.leave(); } catch (e) { console.warn("Leave warning:", e); }
+        client.removeAllListeners();
+        client = null;
+      }
+
+      [...videos.querySelectorAll(".video-card")].forEach(card => {
+        if (card.id !== "localCard") card.remove();
+      });
+      $("localVideo").innerHTML = "";
+      muteBtn.disabled = true;
+      cameraBtn.disabled = true;
+      leaveBtn.disabled = true;
+      $("channel").disabled = false;
+      $("appId").disabled = false;
+      micMuted = false;
+      cameraOff = false;
+      muteBtn.textContent = "Mute microphone";
+      cameraBtn.textContent = "Turn camera off";
+      if (showStatus) status("LIVE ended. You have left the room.");
+    } finally {
+      startBtn.disabled = false;
+    }
+  }
+
+  muteBtn.addEventListener("click", async () => {
+    const mic = localTracks[0];
+    if (!mic) return;
+    micMuted = !micMuted;
+    await mic.setEnabled(!micMuted);
+    muteBtn.textContent = micMuted ? "Unmute microphone" : "Mute microphone";
+  });
+
+  cameraBtn.addEventListener("click", async () => {
+    const camera = localTracks[1];
+    if (!camera) return;
+    cameraOff = !cameraOff;
+    await camera.setEnabled(!cameraOff);
+    cameraBtn.textContent = cameraOff ? "Turn camera on" : "Turn camera off";
+  });
+
+  startBtn.addEventListener("click", startLive);
+  leaveBtn.addEventListener("click", () => stopLive());
+  window.addEventListener("beforeunload", () => {
+    localTracks.forEach(track => { try { track.close(); } catch (_) {} });
+  });
+})();
+</script>
+</body>
+</html>
